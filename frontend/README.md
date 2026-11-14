@@ -98,7 +98,7 @@ npm install
 npm run dev
 ```
 
-Create `frontend/.env`:
+Copy `frontend/.env.example` to `frontend/.env.local`:
 ```
 VITE_API_URL=http://localhost:8000
 ```

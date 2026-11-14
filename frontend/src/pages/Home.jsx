@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, useInView, useReducedMotion } from 'framer-motion'
 import { ArrowDown, ArrowRight, Activity, BrainCircuit, ChartNoAxesCombined, CircleHelp, ShieldCheck, Sparkles, Stethoscope, TriangleAlert, Zap } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { API_BASE_URL } from '../api'
+import BrandLink from '../components/BrandLink'
+import SiteHeader from '../components/SiteHeader'
 
 const reveal = {
   hidden: { opacity: 0, y: 22 },
@@ -87,7 +90,7 @@ export default function Home() {
   const navigate = useNavigate()
 
   useEffect(() => {
-    fetch('https://oralguard-api.onrender.com/health')
+    fetch(`${API_BASE_URL}/health`)
       .catch(() => {})
   }, [])
 
@@ -114,12 +117,7 @@ export default function Home() {
 
   return (
     <div className="page-shell">
-      <header className="site-nav">
-        <div className="container nav-inner">
-          <a className="brand" href="/" aria-label="OralGuard home">
-            <span className="brand-mark"><ShieldCheck size={19} /></span>
-            <span>OralGuard</span>
-          </a>
+      <SiteHeader>
           <nav className="nav-links" aria-label="Main navigation">
             <a href="#how-it-works">How it works</a>
             <a href="#features">Features</a>
@@ -130,8 +128,7 @@ export default function Home() {
               Check My Risk <ArrowRight size={15} />
             </button>
           </div>
-        </div>
-      </header>
+      </SiteHeader>
 
       <main>
         <section className="hero">
@@ -240,7 +237,7 @@ export default function Home() {
       </main>
 
       <footer className="container site-footer">
-        <a className="brand" href="/" aria-label="OralGuard home"><span className="brand-mark"><ShieldCheck size={17} /></span><span>OralGuard</span></a>
+        <BrandLink />
         <p>Awareness, not diagnosis. Consult a qualified healthcare professional for advice.</p>
       </footer>
     </div>

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.predict import RAW_FEATURES, full_prediction, load_artifacts
+from src.predict import RAW_FEATURES, explain, full_prediction, load_artifacts
 
 
 ZERO_MEANS_ABSENT = {
@@ -24,10 +25,8 @@ ZERO_MEANS_ABSENT = {
     "family_history",
     "hpv_known",
     "diabetes",
-    "flossing",
-    "mouthwash",
 }
-ABSENT_TEXT_VALUES = {"never", "no", "none", "not exposed", "i don't use any"}
+ABSENT_TEXT_VALUES = {"never", "no", "none", "not exposed"}
 
 
 def make_profile(**overrides: Any) -> dict[str, Any]:
@@ -69,12 +68,13 @@ def make_profile(**overrides: Any) -> dict[str, Any]:
 
 
 def is_absence_answer(feature: str, value: Any) -> bool:
-    if feature in ZERO_MEANS_ABSENT:
-        try:
-            if float(value) == 0:
-                return True
-        except (TypeError, ValueError):
-            pass
+    if feature not in ZERO_MEANS_ABSENT:
+        return False
+    try:
+        if float(value) == 0:
+            return True
+    except (TypeError, ValueError):
+        pass
     return isinstance(value, str) and value.strip().casefold() in ABSENT_TEXT_VALUES
 
 
@@ -174,7 +174,40 @@ def main() -> None:
                 fruit_veg_intake="medium",
             ),
         ),
+        (
+            "absent-risk-factors-and-protective-habits",
+            make_profile(
+                smoking=0,
+                vaping=0,
+                alcohol=0,
+                gutka_paan=0,
+                passive_smoking=0,
+                substance_duration="Never",
+                mouth_ulcers=0,
+                white_patches=0,
+                mouth_pain=0,
+                difficulty_swallowing=0,
+                swelling_lumps=0,
+                voice_change=0,
+                family_history=0,
+                hpv_known=0,
+                diabetes=0,
+                flossing=0,
+                mouthwash=0,
+                dental_visits="never",
+                brushing_freq=0,
+                oral_hygiene_score=1,
+            ),
+        ),
     ]
+
+    protective_profile_name = "absent-risk-factors-and-protective-habits"
+    protective_feature_names = {
+        "flossing",
+        "mouthwash",
+        "brushing_freq",
+        "dental_visits",
+    }
 
     for name, profile in profiles:
         result = full_prediction(profile, model=model, preprocessor=preprocessor)
@@ -185,7 +218,22 @@ def main() -> None:
             "recommendations",
             "disclaimer",
         }, f"{name}: prediction response fields changed."
+        assert len(result["top_factors"]) <= 10, (
+            f"{name}: prediction returned more than 10 explanation factors."
+        )
+        increasing_count = sum(
+            factor["direction"] == "increases risk"
+            for factor in result["top_factors"]
+        )
+        decreasing_count = sum(
+            factor["direction"] == "decreases risk"
+            for factor in result["top_factors"]
+        )
         print(f"\n{name}: risk={result['risk']}, probability={result['probability']:.2f}")
+        print(
+            f"  Factors: {len(result['top_factors'])} total "
+            f"({increasing_count} increase, {decreasing_count} decrease)"
+        )
         for factor in result["top_factors"]:
             assert {"feature", "display_name", "impact", "direction"}.issubset(factor)
             assert "user_value" in factor, f"{name}: factor is missing its input value."
@@ -200,6 +248,71 @@ def main() -> None:
                     f"{name}: {factor['feature']}={profile[factor['feature']]!r} "
                     "was incorrectly labeled as increasing risk."
                 )
+            if factor["feature"] in ZERO_MEANS_ABSENT and is_absence_answer(
+                factor["feature"], profile[factor["feature"]]
+            ):
+                assert factor["user_value"] != "None", (
+                    f"{name}: {factor['feature']} has an unreadable absent value."
+                )
+
+        if name in {"all-healthy", "reported-never-smoking-zero-symptoms"}:
+            assert decreasing_count >= 3, (
+                f"{name}: expected at least 3 decreasing-risk factors, "
+                f"found {decreasing_count}."
+            )
+
+        if name == protective_profile_name:
+            class CaptureWarnings(logging.Handler):
+                def __init__(self) -> None:
+                    super().__init__(level=logging.WARNING)
+                    self.messages: list[str] = []
+
+                def emit(self, record: logging.LogRecord) -> None:
+                    self.messages.append(record.getMessage())
+
+            capture = CaptureWarnings()
+            prediction_logger = logging.getLogger("src.predict")
+            prediction_logger.addHandler(capture)
+            try:
+                ranked_factors = explain(
+                    profile,
+                    model=model,
+                    preprocessor=preprocessor,
+                    limit=None,
+                )
+            finally:
+                prediction_logger.removeHandler(capture)
+
+            factor_by_name = {
+                factor["feature"]: factor for factor in ranked_factors
+            }
+            missing_features = protective_feature_names - factor_by_name.keys()
+            assert not missing_features, (
+                "Full ranked SHAP factors omitted expected protective habits: "
+                f"{sorted(missing_features)}"
+            )
+            for feature in protective_feature_names:
+                factor = factor_by_name[feature]
+                assert factor["direction"] in {"increases risk", "decreases risk"}
+                assert factor["user_value"] not in {"None", ""}
+                assert not any(
+                    message.startswith(
+                        f"Suppressing contradictory positive SHAP factor {feature}="
+                    )
+                    for message in capture.messages
+                ), f"{feature} unexpectedly logged a suppression warning."
+
+            print("\nFull ranked factors for absent-risk-factors-and-protective-habits:")
+            for rank, factor in enumerate(ranked_factors, start=1):
+                print(
+                    f"  {rank}. {factor['display_name']}: {factor['impact']:.2f} "
+                    f"({factor['direction']}; input={factor['user_value']})"
+                )
+            print(
+                "  Protective-habit check: flossing, mouthwash, brushing frequency, "
+                "and dental visits are present with SHAP directions and no "
+                "suppression warnings."
+            )
 
 
 if __name__ == "__main__":

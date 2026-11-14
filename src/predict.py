@@ -35,9 +35,6 @@ ABSENCE_FEATURES = {
     "family_history",
     "hpv_known",
     "diabetes",
-    "flossing",
-    "mouthwash",
-    "substance_duration",
 }
 
 SUBSTANCE_DURATION_ALIASES = {
@@ -53,12 +50,12 @@ USER_VALUE_LABELS = {
     "alcohol": {0: "Never", 1: "Social", 2: "Regularly"},
     "gutka_paan": {0: "Never", 1: "Sometimes"},
     "passive_smoking": {0: "Not exposed", 1: "Exposed"},
-    "mouth_ulcers": {0: "None", 1: "Occasionally", 2: "Frequently"},
-    "white_patches": {0: "None", 1: "Not sure", 2: "Yes"},
-    "mouth_pain": {0: "None", 1: "Mild", 2: "Severe"},
-    "difficulty_swallowing": {0: "None", 1: "Sometimes", 2: "Often"},
-    "swelling_lumps": {0: "None", 1: "Not sure", 2: "Yes"},
-    "voice_change": {0: "None", 1: "Sometimes", 2: "Often"},
+    "mouth_ulcers": {0: "No", 1: "Occasionally", 2: "Frequently"},
+    "white_patches": {0: "No", 1: "Not sure", 2: "Yes"},
+    "mouth_pain": {0: "No", 1: "Mild", 2: "Severe"},
+    "difficulty_swallowing": {0: "No", 1: "Sometimes", 2: "Often"},
+    "swelling_lumps": {0: "No", 1: "Not sure", 2: "Yes"},
+    "voice_change": {0: "No", 1: "Sometimes", 2: "Often"},
     "family_history": {0: "No", 1: "Yes"},
     "hpv_known": {0: "No", 1: "Yes"},
     "diabetes": {0: "No", 1: "Yes"},
@@ -207,6 +204,9 @@ def _model_input_frame(input_dict: dict[str, Any]) -> pd.DataFrame:
 
 def _readable_user_value(feature: str, value: Any) -> str:
     """Return a concise display value while preserving the original answer."""
+    if value is None:
+        return "Not provided"
+
     if feature == "substance_duration" and isinstance(value, str):
         normalized = value.strip().casefold()
         if normalized in {"never", "i don't use any"}:
@@ -280,16 +280,23 @@ def _class_shap_values(shap_values: Any, class_index: int) -> np.ndarray:
     return values.reshape(-1)
 
 
-def explain(input_dict: dict[str, Any], model: Any, preprocessor: Any) -> list[dict[str, Any]]:
-    """Generate top SHAP explanations for a single input record.
+def explain(
+    input_dict: dict[str, Any],
+    model: Any,
+    preprocessor: Any,
+    limit: int | None = 10,
+) -> list[dict[str, Any]]:
+    """Generate ranked SHAP explanations for a single input record.
 
     Args:
         input_dict: Dictionary containing one user's feature values.
         model: Trained tree-based classifier.
         preprocessor: Fitted preprocessing transformer.
+        limit: Maximum number of factors to return. None returns every factor
+            above the impact threshold, before directional selection.
 
     Returns:
-        A list of the top 5 feature impacts sorted by absolute SHAP value.
+        Feature impacts sorted by absolute SHAP value.
     """
     input_df = _model_input_frame(input_dict)
     transformed_input = preprocessor.transform(input_df)
@@ -325,7 +332,9 @@ def explain(input_dict: dict[str, Any], model: Any, preprocessor: Any) -> list[d
 
     rows: list[tuple[float, dict[str, Any]]] = []
     for feature, shap_value in feature_impacts.items():
-        if abs(shap_value) < MIN_ABSOLUTE_SHAP_VALUE:
+        if shap_value == 0:
+            continue
+        if limit is not None and abs(shap_value) < MIN_ABSOLUTE_SHAP_VALUE:
             continue
         direction = "increases risk" if shap_value > 0 else "decreases risk"
         user_value = input_dict.get(feature)
@@ -354,10 +363,24 @@ def explain(input_dict: dict[str, Any], model: Any, preprocessor: Any) -> list[d
             )
         )
 
-    return [
-        row
-        for _, row in sorted(rows, key=lambda item: item[0], reverse=True)[:5]
+    ranked_rows = sorted(rows, key=lambda item: item[0], reverse=True)
+    if limit is None:
+        return [row for _, row in ranked_rows]
+
+    increasing = [
+        item for item in ranked_rows if item[1]["direction"] == "increases risk"
     ]
+    decreasing = [
+        item for item in ranked_rows if item[1]["direction"] == "decreases risk"
+    ]
+    selected = increasing[:6] + decreasing[:4]
+    selected_ids = {id(item) for item in selected}
+    remaining = [
+        item for item in ranked_rows if id(item) not in selected_ids
+    ]
+    selected.extend(remaining[: max(0, limit - len(selected))])
+    selected.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, row in selected[:limit]]
 
 
 def generate_recommendations(risk: str, top_factors: list[dict[str, Any]]) -> list[str]:

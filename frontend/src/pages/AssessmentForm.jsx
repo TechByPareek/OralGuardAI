@@ -3,8 +3,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Activity, ArrowLeft, ArrowRight, Check, CheckCircle2, Circle, HeartPulse, Info, ShieldCheck, Sparkles, UserRound, TriangleAlert, Stethoscope } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
-
-const API_URL = 'https://oralguard-api.onrender.com'
+import { API_BASE_URL } from '../api'
+import SiteHeader from '../components/SiteHeader'
 
 const stepTitles = ['About You', 'Habits & Hygiene', 'Symptoms & History']
 const stepDescriptions = [
@@ -213,14 +213,14 @@ export default function AssessmentForm() {
         flossing: parseInt(form.flossing),
         mouthwash: parseInt(form.mouthwash),
       }
-      const url = `${API_URL}/predict`
+      const url = `${API_BASE_URL}/predict`
       console.log('Submitting prediction request', { url, payload })
       const response = await axios.post(url, payload)
       navigate('/results', { state: { result: response.data, form } })
     } catch (requestError) {
       const response = requestError.response
       console.error('Prediction request failed', {
-        url: response?.config?.url || 'https://oralguard-api.onrender.com/predict',
+        url: response?.config?.url || `${API_BASE_URL}/predict`,
         status: response?.status,
         statusText: response?.statusText,
         responseBody: response?.data,
@@ -256,19 +256,16 @@ export default function AssessmentForm() {
 
   return (
     <div className="page-shell assessment-page">
-      <header className="site-nav">
-        <div className="container nav-inner">
-          <button type="button" className="brand" onClick={() => navigate('/')} aria-label="OralGuard home">
-            <span className="brand-mark"><ShieldCheck size={18} /></span><span>OralGuard</span>
-          </button>
+      <SiteHeader>
           <span className="chip"><ShieldCheck size={13} /> Private assessment</span>
-        </div>
-      </header>
+      </SiteHeader>
 
       <main className="container assessment-top">
         <p className="eyebrow"><Sparkles size={14} /> Your guided assessment</p>
         <h1>Small steps toward <span className="gradient-text">more awareness.</span></h1>
-        <p>Your answers stay in this session and help create your personalized report.</p>
+        <p className={`assessment-intro${step > 1 ? ' is-compact' : ''}`}>
+          Your answers stay in this session and help create your personalized report.
+        </p>
 
         <div className="stepper" aria-label={`Step ${step} of 3`}>
           <div className="stepper-track"><div className="stepper-progress" style={{ width: `${((step - 1) / 2) * 100}%` }} /></div>
