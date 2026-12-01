@@ -12,4 +12,9 @@ joblib
 optuna
 matplotlib
 seaborn
-gunicorngit 
+gunicorn
+pymongo
+argon2-cffi
+PyJWT
+email-validator
+python-dotenv
