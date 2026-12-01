@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useInView, useReducedMotion } from 'framer-motion'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Activity, ArrowLeft, ArrowRight, ArrowDown, ArrowUp, CheckCircle2, Download, Heart, HeartPulse, Info, ShieldAlert, ShieldCheck, Sparkles, Stethoscope, TriangleAlert } from 'lucide-react'
 import {
   PolarAngleAxis,
@@ -12,6 +12,8 @@ import {
   Tooltip,
 } from 'recharts'
 import SiteHeader from '../components/SiteHeader'
+import { API_BASE_URL, authFetch, readApiResponse } from '../api'
+import { useAuth } from '../context/auth'
 
 const categoryNames = ['Symptoms', 'Habits', 'Hygiene', 'Lifestyle', 'Medical']
 
@@ -158,16 +160,48 @@ function ShapGroup({ factors, maxImpact, title, direction, emptyMessage }) {
 export default function Results() {
   const { state } = useLocation()
   const navigate = useNavigate()
+  const { id } = useParams()
+  const { user } = useAuth()
   const radarRef = useRef(null)
   const [dlLoading, setDlLoading] = useState(false)
+  const [savedReport, setSavedReport] = useState(null)
+  const [reportLoading, setReportLoading] = useState(Boolean(id))
+  const [reportError, setReportError] = useState('')
   const reduceMotion = useReducedMotion()
 
   useEffect(() => {
-    if (!state?.result) navigate('/', { replace: true })
-  }, [navigate, state])
+    let active = true
+    if (id) {
+      setReportLoading(true)
+      setSavedReport(null)
+      setReportError('')
+      authFetch(`${API_BASE_URL}/assessments/${encodeURIComponent(id)}`)
+        .then(readApiResponse)
+        .then(report => {
+          if (active) setSavedReport(report)
+        })
+        .catch(requestError => {
+          if (active) setReportError(requestError.message || 'This report could not be loaded.')
+        })
+        .finally(() => {
+          if (active) setReportLoading(false)
+        })
+    } else if (!state?.result) {
+      navigate('/', { replace: true })
+    }
+    return () => { active = false }
+  }, [id, navigate, state])
 
-  const result = state?.result
-  const form = state?.form
+  const result = savedReport
+    ? {
+      risk: savedReport.risk_level,
+      probability: savedReport.confidence,
+      top_factors: savedReport.top_factors || [],
+      saved_id: savedReport.id,
+    }
+    : state?.result
+  const form = savedReport?.inputs || state?.form
+  const isSaved = Boolean(savedReport || result?.saved_id)
   const risk = result?.risk || 'Low'
   const prob = Math.round((result?.probability || 0) * 100)
   const factors = result?.top_factors || []
@@ -178,7 +212,10 @@ export default function Results() {
     .filter(factor => factor.direction === 'decreases risk')
     .sort((left, right) => Math.abs(right.impact || 0) - Math.abs(left.impact || 0))
   const recommendations = getRecommendations(form)
-  const radarScores = getRadarScores(form)
+  const calculatedScores = getRadarScores(form)
+  const radarScores = savedReport?.category_scores
+    ? categoryNames.map(category => Number(savedReport.category_scores[category] || 0))
+    : calculatedScores
   const radarData = categoryNames.map((category, index) => ({ category, score: radarScores[index] }))
   const maxImpact = Math.max(...factors.map(factor => Math.abs(factor.impact || 0)), 0.01)
 
@@ -433,7 +470,27 @@ export default function Results() {
     }
   }
 
-  if (!result) return null
+  if (!result) {
+    return (
+      <div className="page-shell results-page">
+        <SiteHeader />
+        <main className="container report-state glass-card" aria-live="polite">
+          {reportLoading ? <><span className="loading-spinner" /><h1>Loading your report…</h1></> : (
+            <>
+              <h1>{reportError ? 'Report unavailable' : 'No report to show'}</h1>
+              <p>{reportError || 'Complete an assessment to see your results.'}</p>
+              <Link className="btn-primary" to="/dashboard">Back to dashboard</Link>
+            </>
+          )}
+        </main>
+      </div>
+    )
+  }
+
+  const signInToSave = () => {
+    if (form) sessionStorage.setItem('oralguard.assessmentDraft', JSON.stringify({ form, step: 3 }))
+    navigate('/login', { state: { from: form ? '/assess' : '/dashboard' } })
+  }
 
   return (
     <div className="page-shell results-page">
@@ -459,6 +516,7 @@ export default function Results() {
             <p>{config.summary}</p>
             <div className="results-tags">
               <span className="chip"><ShieldCheck size={12} /> Awareness result</span>
+              {isSaved && <span className="chip saved-report-badge"><ShieldCheck size={12} /> Saved to your account</span>}
               <span className="chip"><Sparkles size={12} /> SHAP explainable</span>
               <span className="chip"><Activity size={12} /> {factors.length} factors found</span>
             </div>
@@ -558,7 +616,9 @@ export default function Results() {
         <div className="result-actions">
           <button className="btn-primary" onClick={downloadPDF} disabled={dlLoading}><Download size={15} /> {dlLoading ? 'Preparing report…' : 'Download Report'}</button>
           <button className="btn-ghost" onClick={() => navigate('/assess')}><ArrowLeft size={15} /> Retake Assessment</button>
-          <span className="save-placeholder" aria-disabled="true"><ShieldCheck size={15} /> Save to my account · Coming later</span>
+          {!isSaved && (user
+            ? <span className="chip"><ShieldCheck size={15} /> Not saved to your account</span>
+            : <button className="btn-ghost" type="button" onClick={signInToSave}><ShieldCheck size={15} /> Sign in to save this report</button>)}
           <button className="btn-ghost" onClick={() => navigate('/')}><ArrowRight size={15} /> Home</button>
         </div>
       </main>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useInView, useReducedMotion } from 'framer-motion'
 import { ArrowDown, ArrowRight, Activity, BrainCircuit, ChartNoAxesCombined, CircleHelp, ShieldCheck, Sparkles, Stethoscope, TriangleAlert, Zap } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
-import { API_BASE_URL } from '../api'
+import { Link, useNavigate } from 'react-router-dom'
+import { API_BASE_URL, authFetch } from '../api'
 import BrandLink from '../components/BrandLink'
 import SiteHeader from '../components/SiteHeader'
 
@@ -90,7 +90,7 @@ export default function Home() {
   const navigate = useNavigate()
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/health`)
+    authFetch(`${API_BASE_URL}/health`)
       .catch(() => {})
   }, [])
 
@@ -98,7 +98,7 @@ export default function Home() {
     { icon: BrainCircuit, title: 'Explainable AI', desc: 'See which answers influenced your model score with a clear, SHAP-based explanation.' },
     { icon: ShieldCheck, title: 'Built for awareness', desc: 'A thoughtful screening experience designed to support informed conversations.' },
     { icon: ChartNoAxesCombined, title: 'A clearer picture', desc: 'Explore a five-category view of symptoms, habits, hygiene, lifestyle and medical history.' },
-    { icon: Zap, title: 'About two minutes', desc: 'A simple, guided assessment. No account required and no survey data stored.' },
+    { icon: Zap, title: 'About two minutes', desc: 'A simple guided assessment. Save reports only when you choose to sign in.' },
   ]
 
   const stats = [
@@ -123,7 +123,6 @@ export default function Home() {
             <a href="#features">Features</a>
           </nav>
           <div className="nav-actions">
-            <span className="nav-signin" aria-hidden="true">&nbsp;</span>
             <button className="btn-primary" onClick={() => navigate('/assess')}>
               Check My Risk <ArrowRight size={15} />
             </button>
@@ -239,6 +238,7 @@ export default function Home() {
       <footer className="container site-footer">
         <BrandLink />
         <p>Awareness, not diagnosis. Consult a qualified healthcare professional for advice.</p>
+        <Link to="/privacy">Privacy</Link>
       </footer>
     </div>
   )

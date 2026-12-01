@@ -90,7 +90,7 @@ cd OralGuardAI
 
 # Backend
 pip install -r requirements.txt
-uvicorn api.main:app --reload --port 8000
+uvicorn api.main:app --reload --port 8010
 
 # Frontend (new terminal)
 cd frontend
@@ -98,10 +98,15 @@ npm install
 npm run dev
 ```
 
-Copy `frontend/.env.example` to `frontend/.env.local`:
+Set `VITE_API_URL` in `frontend/.env.local` to the backend origin:
 ```
-VITE_API_URL=http://localhost:8000
+VITE_API_URL=http://127.0.0.1:8010
 ```
+The frontend defaults to the deployed OralGuard API if this variable is omitted. For production, set it to your deployed API URL and allow the deployed frontend origin in the API's CORS origins.
+
+### Optional accounts and saved reports
+
+The API requires `JWT_SECRET` and `MONGODB_URI` for registration, sign-in, and report storage. Use a long, unique secret and a MongoDB URI for a database accessible to the API. `MONGODB_DB` is optional (defaults to `oralguard`), as is `JWT_EXPIRE_MINUTES` (defaults to `60`). Configure these as backend environment variables, not frontend `VITE_*` variables. The API CORS allowlist in `api/main.py` must include each frontend origin used in development and production.
 
 ---
 
