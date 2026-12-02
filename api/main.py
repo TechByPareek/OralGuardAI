@@ -41,6 +41,7 @@ app.add_middleware(
         "http://localhost:5174",
         "http://localhost:5175",
         "https://oral-guard-ai-657b.vercel.app",
+        "https://oral-guard-ai-ruddy.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
