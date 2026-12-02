@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useInView, useReducedMotion } from 'framer-motion'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { Activity, ArrowLeft, ArrowRight, CheckCircle2, Download, Heart, HeartPulse, Info, ShieldAlert, ShieldCheck, Sparkles, Stethoscope, TriangleAlert } from 'lucide-react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Activity, ArrowLeft, ArrowRight, ArrowDown, ArrowUp, CheckCircle2, Download, Heart, HeartPulse, Info, ShieldAlert, ShieldCheck, Sparkles, Stethoscope, TriangleAlert } from 'lucide-react'
 import {
   PolarAngleAxis,
   PolarGrid,
@@ -11,6 +11,9 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts'
+import SiteHeader from '../components/SiteHeader'
+import { API_BASE_URL, authFetch, readApiResponse } from '../api'
+import { useAuth } from '../context/auth'
 
 const categoryNames = ['Symptoms', 'Habits', 'Hygiene', 'Lifestyle', 'Medical']
 
@@ -86,28 +89,135 @@ function ChartTooltip({ active, payload }) {
   )
 }
 
+function ShapGroup({ factors, maxImpact, title, direction, emptyMessage }) {
+  const [showAll, setShowAll] = useState(false)
+  const increases = direction === 'increases risk'
+  const visibleFactors = showAll ? factors : factors.slice(0, 4)
+  const DirectionIcon = increases ? ArrowUp : ArrowDown
+
+  return (
+    <section className={`shap-group ${increases ? 'increase' : 'decrease'}`}>
+      <h3 className="shap-group-title">
+        <DirectionIcon size={16} aria-hidden="true" />
+        {title}
+      </h3>
+      {visibleFactors.length ? (
+        <div className="shap-list">
+          {visibleFactors.map((factor, index) => {
+            const width = `${Math.max(3, (Math.abs(factor.impact || 0) / maxImpact) * 50)}%`
+            return (
+              <motion.div
+                className="shap-row"
+                key={`${factor.feature}-${index}`}
+                initial={{ opacity: 0, x: increases ? -8 : 8 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: index * .05 }}
+              >
+                <div className="shap-factor">
+                  <div className="shap-factor-heading">
+                    <div className="shap-name" title={factor.display_name || factor.feature}>
+                      {factor.display_name || factor.feature}
+                    </div>
+                    <span className={`shap-direction ${increases ? 'increase' : 'decrease'}`}>
+                      {increases ? 'Increases risk' : 'Decreases risk'}
+                    </span>
+                  </div>
+                  {factor.user_value != null && factor.user_value !== '' && (
+                    <div className="shap-user-value">You answered: {factor.user_value}</div>
+                  )}
+                </div>
+                <div className="shap-diverge" aria-hidden="true">
+                  <span
+                    className={`shap-fill ${increases ? 'increase' : 'decrease'}`}
+                    style={{ '--impact-width': width }}
+                  />
+                  <span className="shap-center" />
+                </div>
+                <span className={`shap-impact ${increases ? 'increase' : 'decrease'}`}>
+                  {Math.abs(factor.impact || 0).toFixed(2)}
+                </span>
+              </motion.div>
+            )
+          })}
+        </div>
+      ) : (
+        <p className="shap-empty">{emptyMessage}</p>
+      )}
+      {factors.length > 4 && (
+        <button
+          className="show-all-button"
+          onClick={() => setShowAll(previous => !previous)}
+          type="button"
+        >
+          {showAll ? 'Show top 4' : `Show all ${factors.length} factors`} <ArrowRight size={13} />
+        </button>
+      )}
+    </section>
+  )
+}
+
 export default function Results() {
   const { state } = useLocation()
   const navigate = useNavigate()
+  const { id } = useParams()
+  const { user } = useAuth()
   const radarRef = useRef(null)
   const [dlLoading, setDlLoading] = useState(false)
-  const [showAllFactors, setShowAllFactors] = useState(false)
+  const [savedReport, setSavedReport] = useState(null)
+  const [reportLoading, setReportLoading] = useState(Boolean(id))
+  const [reportError, setReportError] = useState('')
   const reduceMotion = useReducedMotion()
 
   useEffect(() => {
-    if (!state?.result) navigate('/', { replace: true })
-  }, [navigate, state])
+    let active = true
+    if (id) {
+      setReportLoading(true)
+      setSavedReport(null)
+      setReportError('')
+      authFetch(`${API_BASE_URL}/assessments/${encodeURIComponent(id)}`)
+        .then(readApiResponse)
+        .then(report => {
+          if (active) setSavedReport(report)
+        })
+        .catch(requestError => {
+          if (active) setReportError(requestError.message || 'This report could not be loaded.')
+        })
+        .finally(() => {
+          if (active) setReportLoading(false)
+        })
+    } else if (!state?.result) {
+      navigate('/', { replace: true })
+    }
+    return () => { active = false }
+  }, [id, navigate, state])
 
-  const result = state?.result
-  const form = state?.form
+  const result = savedReport
+    ? {
+      risk: savedReport.risk_level,
+      probability: savedReport.confidence,
+      top_factors: savedReport.top_factors || [],
+      saved_id: savedReport.id,
+    }
+    : state?.result
+  const form = savedReport?.inputs || state?.form
+  const isSaved = Boolean(savedReport || result?.saved_id)
   const risk = result?.risk || 'Low'
   const prob = Math.round((result?.probability || 0) * 100)
   const factors = result?.top_factors || []
+  const increasingFactors = factors
+    .filter(factor => factor.direction === 'increases risk')
+    .sort((left, right) => Math.abs(right.impact || 0) - Math.abs(left.impact || 0))
+  const decreasingFactors = factors
+    .filter(factor => factor.direction === 'decreases risk')
+    .sort((left, right) => Math.abs(right.impact || 0) - Math.abs(left.impact || 0))
   const recommendations = getRecommendations(form)
-  const radarScores = getRadarScores(form)
+  const calculatedScores = getRadarScores(form)
+  const radarScores = savedReport?.category_scores
+    ? categoryNames.map(category => Number(savedReport.category_scores[category] || 0))
+    : calculatedScores
   const radarData = categoryNames.map((category, index) => ({ category, score: radarScores[index] }))
   const maxImpact = Math.max(...factors.map(factor => Math.abs(factor.impact || 0)), 0.01)
-  const visibleFactors = showAllFactors ? factors : factors.slice(0, 8)
 
   const riskConfig = {
     Low: { color: '#34d399', tint: 'rgba(52,211,153,.12)', icon: CheckCircle2, summary: 'Your answers show a lower model-estimated risk profile. Keep up your oral care and check in with a professional when you have concerns.' },
@@ -158,13 +268,14 @@ export default function Results() {
 
       let yPos = 70
       if (radarRef.current) {
-        radarRef.current.classList.add('pdf-chart-mode')
+        const radarElement = radarRef.current
+        radarElement.classList.add('pdf-chart-mode')
         let radarImage
         try {
-          const imageCanvas = await html2canvas(radarRef.current, { backgroundColor: '#ffffff', scale: 2, logging: false })
+          const imageCanvas = await html2canvas(radarElement, { backgroundColor: '#ffffff', scale: 2, logging: false })
           radarImage = imageCanvas.toDataURL('image/png', 1)
         } finally {
-          radarRef.current.classList.remove('pdf-chart-mode')
+          radarElement.classList.remove('pdf-chart-mode')
         }
         pdf.setTextColor(15, 23, 42)
         pdf.setFontSize(12)
@@ -208,26 +319,94 @@ export default function Results() {
         pdf.setFont('helvetica', 'normal')
         pdf.setTextColor(100, 116, 139)
         pdf.text('How answers influenced the model score (not medical cause)', margin, yPos + 5)
-        yPos += 12
+        yPos += 11
 
-        factors.slice(0, 8).forEach((factor, index) => {
-          if (yPos > pageH - 28) return
-          const isIncrease = factor.direction === 'increases risk'
-          const barColor = isIncrease ? [225, 29, 72] : [5, 150, 105]
-          const barWidth = Math.round((Math.abs(factor.impact || 0) / maxImpact) * 58)
+        const drawShapGroup = (title, groupFactors, color, emptyMessage) => {
+          if (yPos > pageH - 22) {
+          pdf.addPage()
+          pdf.setFillColor(15, 23, 42)
+          pdf.rect(0, 0, pageW, 18, 'F')
+          pdf.setTextColor(255, 255, 255)
+          pdf.setFontSize(12)
+          pdf.setFont('helvetica', 'bold')
+          pdf.text('OralGuard - SHAP Factor Analysis (continued)', margin, 12)
+          yPos = 28
+          }
+
+          pdf.setFont('helvetica', 'bold')
+          pdf.setFontSize(10)
+          pdf.setTextColor(...color)
+          pdf.text(title, margin, yPos)
+          yPos += 6
+
+          if (groupFactors.length === 0) {
+          pdf.setFont('helvetica', 'normal')
+          pdf.setFontSize(9)
+          pdf.setTextColor(100, 116, 139)
+          pdf.text(emptyMessage, margin, yPos)
+          yPos += 8
+          return
+          }
+
+          groupFactors.forEach(factor => {
+          if (yPos > pageH - 20) {
+            pdf.addPage()
+            pdf.setFillColor(15, 23, 42)
+            pdf.rect(0, 0, pageW, 18, 'F')
+            pdf.setTextColor(255, 255, 255)
+            pdf.setFontSize(12)
+            pdf.setFont('helvetica', 'bold')
+            pdf.text('OralGuard - SHAP Factor Analysis (continued)', margin, 12)
+            yPos = 28
+            pdf.setFont('helvetica', 'bold')
+            pdf.setFontSize(10)
+            pdf.setTextColor(...color)
+            pdf.text(`${title} (continued)`, margin, yPos)
+            yPos += 6
+          }
+
+          const barWidth = Math.max(2, (Math.abs(factor.impact || 0) / maxImpact) * 50)
+          const trackX = margin
+          const trackY = yPos + 7
+          const centerX = trackX + 50
           pdf.setFont('helvetica', 'bold')
           pdf.setFontSize(9)
           pdf.setTextColor(55, 65, 81)
-          pdf.text(`${index + 1}. ${factor.display_name || factor.feature}`, margin, yPos)
+          pdf.text(factor.display_name || factor.feature, margin, yPos)
           pdf.setFont('helvetica', 'normal')
-          pdf.setTextColor(...barColor)
-          pdf.text(`${isIncrease ? 'Increases' : 'Decreases'} risk  |  ${Math.abs(factor.impact || 0).toFixed(2)}`, margin + 85, yPos)
+          pdf.setTextColor(...color)
+          pdf.text(Math.abs(factor.impact || 0).toFixed(2), margin + 160, yPos)
+          if (factor.user_value != null && factor.user_value !== '') {
+            pdf.setFontSize(7)
+            pdf.setTextColor(100, 116, 139)
+            pdf.text(`You answered: ${factor.user_value}`, margin, yPos + 4)
+          }
           pdf.setFillColor(241, 245, 249)
-          pdf.roundedRect(margin, yPos + 2, 100, 4, 2, 2, 'F')
-          pdf.setFillColor(...barColor)
-          pdf.roundedRect(margin, yPos + 2, Math.max(2, barWidth), 4, 2, 2, 'F')
-          yPos += 13
-        })
+          pdf.roundedRect(trackX, trackY, 100, 3, 1.5, 1.5, 'F')
+          pdf.setFillColor(...color)
+          const barX = title === 'What pushed your score up'
+            ? centerX
+            : centerX - barWidth
+          pdf.roundedRect(barX, trackY, barWidth, 3, 1.5, 1.5, 'F')
+          pdf.setDrawColor(148, 163, 184)
+          pdf.setLineWidth(0.3)
+          pdf.line(centerX, trackY - 1, centerX, trackY + 4)
+          yPos += 14
+          })
+        }
+
+        drawShapGroup(
+          'What pushed your score up',
+          increasingFactors,
+          [225, 29, 72],
+          'None of your answers raised your score.'
+        )
+        drawShapGroup(
+          'What helped keep it down',
+          decreasingFactors,
+          [5, 150, 105],
+          'No answers stood out as protective.'
+        )
       }
 
       pdf.addPage()
@@ -291,20 +470,35 @@ export default function Results() {
     }
   }
 
-  if (!result) return null
+  if (!result) {
+    return (
+      <div className="page-shell results-page">
+        <SiteHeader />
+        <main className="container report-state glass-card" aria-live="polite">
+          {reportLoading ? <><span className="loading-spinner" /><h1>Loading your report…</h1></> : (
+            <>
+              <h1>{reportError ? 'Report unavailable' : 'No report to show'}</h1>
+              <p>{reportError || 'Complete an assessment to see your results.'}</p>
+              <Link className="btn-primary" to="/dashboard">Back to dashboard</Link>
+            </>
+          )}
+        </main>
+      </div>
+    )
+  }
+
+  const signInToSave = () => {
+    if (form) sessionStorage.setItem('oralguard.assessmentDraft', JSON.stringify({ form, step: 3 }))
+    navigate('/login', { state: { from: form ? '/assess' : '/dashboard' } })
+  }
 
   return (
     <div className="page-shell results-page">
-      <header className="site-nav">
-        <div className="container nav-inner">
-          <button type="button" className="brand" onClick={() => navigate('/')} aria-label="OralGuard home">
-            <span className="brand-mark"><ShieldCheck size={18} /></span><span>OralGuard</span>
-          </button>
+      <SiteHeader>
           <button className="btn-primary" onClick={downloadPDF} disabled={dlLoading}>
             <Download size={15} /> {dlLoading ? 'Preparing report…' : 'Download Report'}
           </button>
-        </div>
-      </header>
+      </SiteHeader>
 
       <main className="container results-content">
         <motion.p className="results-kicker" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>Your OralGuard report</motion.p>
@@ -322,6 +516,7 @@ export default function Results() {
             <p>{config.summary}</p>
             <div className="results-tags">
               <span className="chip"><ShieldCheck size={12} /> Awareness result</span>
+              {isSaved && <span className="chip saved-report-badge"><ShieldCheck size={12} /> Saved to your account</span>}
               <span className="chip"><Sparkles size={12} /> SHAP explainable</span>
               <span className="chip"><Activity size={12} /> {factors.length} factors found</span>
             </div>
@@ -371,8 +566,7 @@ export default function Results() {
           </div>
         </motion.section>
 
-        {factors.length > 0 && (
-          <motion.section className="results-card glass-card" initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: .15 }}>
+        <motion.section className="results-card glass-card" initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: .15 }}>
             <div className="shap-intro">
               <div>
                 <div className="card-heading"><h2><Sparkles size={18} style={{ color: '#a5b4fc', verticalAlign: 'middle', marginRight: 8 }} />What influenced your score</h2></div>
@@ -383,33 +577,23 @@ export default function Results() {
               </span>
             </div>
             <p className="card-subtitle">SHAP shows how much each answer pushed the model's score up or down. It explains the model, not medical cause.</p>
-            <div className="shap-list">
-              {visibleFactors.map((factor, index) => {
-                const increases = factor.direction === 'increases risk'
-                const width = `${Math.max(3, (Math.abs(factor.impact || 0) / maxImpact) * 100)}%`
-                return (
-                  <motion.div className="shap-row" key={`${factor.feature}-${index}`} initial={{ opacity: 0, x: increases ? -8 : 8 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ delay: index * .05 }}>
-                    <div>
-                      <div className="shap-name" title={factor.display_name || factor.feature}>{factor.display_name || factor.feature}</div>
-                      <div className="shap-direction" style={{ color: increases ? '#fb7185' : '#34d399' }}>{increases ? 'Increases risk' : 'Decreases risk'}</div>
-                      <div className="shap-diverge">
-                        <span className="shap-side left">{!increases && <span className="shap-fill decrease" style={{ '--impact-width': width }} />}</span>
-                        <span className="shap-center" />
-                        <span className="shap-side right">{increases && <span className="shap-fill increase" style={{ '--impact-width': width }} />}</span>
-                      </div>
-                    </div>
-                    <span className="shap-impact">{Math.abs(factor.impact || 0).toFixed(2)}</span>
-                  </motion.div>
-                )
-              })}
+            <div className="shap-groups">
+              <ShapGroup
+                factors={increasingFactors}
+                maxImpact={maxImpact}
+                title="What pushed your score up"
+                direction="increases risk"
+                emptyMessage="None of your answers raised your score."
+              />
+              <ShapGroup
+                factors={decreasingFactors}
+                maxImpact={maxImpact}
+                title="What helped keep it down"
+                direction="decreases risk"
+                emptyMessage="No answers stood out as protective."
+              />
             </div>
-            {factors.length > 8 && (
-              <button className="show-all-button" onClick={() => setShowAllFactors(previous => !previous)} type="button">
-                {showAllFactors ? 'Show top 8' : `Show all ${factors.length} factors`} <ArrowRight size={13} />
-              </button>
-            )}
-          </motion.section>
-        )}
+        </motion.section>
 
         <motion.section className="results-card glass-card" initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: .15 }}>
           <div className="card-heading"><h2><Heart size={18} style={{ color: '#fb7185', verticalAlign: 'middle', marginRight: 8 }} />What you can do</h2></div>
@@ -432,7 +616,9 @@ export default function Results() {
         <div className="result-actions">
           <button className="btn-primary" onClick={downloadPDF} disabled={dlLoading}><Download size={15} /> {dlLoading ? 'Preparing report…' : 'Download Report'}</button>
           <button className="btn-ghost" onClick={() => navigate('/assess')}><ArrowLeft size={15} /> Retake Assessment</button>
-          <span className="save-placeholder" aria-disabled="true"><ShieldCheck size={15} /> Save to my account · Coming later</span>
+          {!isSaved && (user
+            ? <span className="chip"><ShieldCheck size={15} /> Not saved to your account</span>
+            : <button className="btn-ghost" type="button" onClick={signInToSave}><ShieldCheck size={15} /> Sign in to save this report</button>)}
           <button className="btn-ghost" onClick={() => navigate('/')}><ArrowRight size={15} /> Home</button>
         </div>
       </main>

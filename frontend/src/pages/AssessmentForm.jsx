@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Activity, ArrowLeft, ArrowRight, Check, CheckCircle2, Circle, HeartPulse, Info, ShieldCheck, Sparkles, UserRound, TriangleAlert, Stethoscope } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import axios from 'axios'
-
-const API_URL = 'https://oralguard-api.onrender.com'
+import { API_BASE_URL, authFetch, readApiResponse } from '../api'
+import SiteHeader from '../components/SiteHeader'
+import { useAuth } from '../context/auth'
 
 const stepTitles = ['About You', 'Habits & Hygiene', 'Symptoms & History']
 const stepDescriptions = [
@@ -24,6 +24,27 @@ const loadingSteps = [
   { icon: '📄', text: 'Preparing your report...', subtext: 'Almost done — putting everything together', color: '#22c55e' },
   { icon: '✅', text: 'Your report is ready!', subtext: 'Taking you to your results now...', color: '#22c55e' },
 ]
+
+const initialForm = {
+  age_group: '', gender: '', occupation: '', location: '',
+  smoking: '0', vaping: '0', alcohol: '0', gutka_paan: '0',
+  substance_duration: 'Never', brushing_freq: '2',
+  dental_visits: 'yearly', oral_hygiene_score: '3',
+  mouth_ulcers: '0', white_patches: '0', mouth_pain: '0',
+  difficulty_swallowing: '0', swelling_lumps: '0', voice_change: '0',
+  stress_level: '5', sleep_hours: '7',
+  family_history: '0', hpv_known: '0', diabetes: '0',
+  passive_smoking: '0', flossing: '0', mouthwash: '0',
+  processed_food: 'medium', sugary_drinks: 'medium', fruit_veg_intake: 'medium',
+}
+
+function readAssessmentDraft() {
+  try {
+    return JSON.parse(sessionStorage.getItem('oralguard.assessmentDraft') || 'null')
+  } catch {
+    return null
+  }
+}
 
 function OptionCard({ field, value, icon, label, sub, danger, form, update }) {
   const selected = String(form[field]) === String(value)
@@ -98,28 +119,25 @@ function Field({ label, children }) {
 
 export default function AssessmentForm() {
   const navigate = useNavigate()
-  const [step, setStep] = useState(1)
+  const { user } = useAuth()
+  const [draft] = useState(readAssessmentDraft)
+  const restoredStep = Number(draft?.step)
+  const [step, setStep] = useState(Number.isInteger(restoredStep) && restoredStep >= 1 && restoredStep <= 3 ? restoredStep : 1)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [cities, setCities] = useState([])
   const [loadingStep, setLoadingStep] = useState(0)
   const [direction, setDirection] = useState(1)
+  const [saveToAccount, setSaveToAccount] = useState(true)
   const assessmentScrollRef = useRef(null)
   const stepHeadingRef = useRef(null)
   const reduceMotion = useReducedMotion()
 
-  const [form, setForm] = useState({
-    age_group: '', gender: '', occupation: '', location: '',
-    smoking: '0', vaping: '0', alcohol: '0', gutka_paan: '0',
-    substance_duration: 'Never', brushing_freq: '2',
-    dental_visits: 'yearly', oral_hygiene_score: '3',
-    mouth_ulcers: '0', white_patches: '0', mouth_pain: '0',
-    difficulty_swallowing: '0', swelling_lumps: '0', voice_change: '0',
-    stress_level: '5', sleep_hours: '7',
-    family_history: '0', hpv_known: '0', diabetes: '0',
-    passive_smoking: '0', flossing: '0', mouthwash: '0',
-    processed_food: 'medium', sugary_drinks: 'medium', fruit_veg_intake: 'medium',
-  })
+  const [form, setForm] = useState(() => ({ ...initialForm, ...draft?.form }))
+
+  useEffect(() => {
+    sessionStorage.removeItem('oralguard.assessmentDraft')
+  }, [])
 
   const update = (field, value) => setForm(previous => ({ ...previous, [field]: value }))
 
@@ -213,22 +231,19 @@ export default function AssessmentForm() {
         flossing: parseInt(form.flossing),
         mouthwash: parseInt(form.mouthwash),
       }
-      const url = `${API_URL}/predict`
-      console.log('Submitting prediction request', { url, payload })
-      const response = await axios.post(url, payload)
-      navigate('/results', { state: { result: response.data, form } })
-    } catch (requestError) {
-      const response = requestError.response
-      console.error('Prediction request failed', {
-        url: response?.config?.url || 'https://oralguard-api.onrender.com/predict',
-        status: response?.status,
-        statusText: response?.statusText,
-        responseBody: response?.data,
-        errorMessage: requestError.message,
+      const url = `${API_BASE_URL}/predict`
+      const response = await authFetch(`${url}?save_to_account=${Boolean(user && saveToAccount)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       })
-      setError(requestError.code === 'ERR_NETWORK'
+      const result = await readApiResponse(response)
+      sessionStorage.removeItem('oralguard.assessmentDraft')
+      navigate('/results', { state: { result, form } })
+    } catch (requestError) {
+      setError(requestError instanceof TypeError
         ? 'Server is waking up after inactivity — please wait 30 seconds and try again.'
-        : `Error: ${response?.data?.detail || requestError.message}`)
+        : `Error: ${requestError.message}`)
     } finally {
       setLoading(false)
       clearInterval(stepInterval)
@@ -254,21 +269,23 @@ export default function AssessmentForm() {
     </div>
   )
 
+  const signInToSave = () => {
+    sessionStorage.setItem('oralguard.assessmentDraft', JSON.stringify({ form, step }))
+    navigate('/login', { state: { from: '/assess' } })
+  }
+
   return (
     <div className="page-shell assessment-page">
-      <header className="site-nav">
-        <div className="container nav-inner">
-          <button type="button" className="brand" onClick={() => navigate('/')} aria-label="OralGuard home">
-            <span className="brand-mark"><ShieldCheck size={18} /></span><span>OralGuard</span>
-          </button>
+      <SiteHeader>
           <span className="chip"><ShieldCheck size={13} /> Private assessment</span>
-        </div>
-      </header>
+      </SiteHeader>
 
       <main className="container assessment-top">
         <p className="eyebrow"><Sparkles size={14} /> Your guided assessment</p>
         <h1>Small steps toward <span className="gradient-text">more awareness.</span></h1>
-        <p>Your answers stay in this session and help create your personalized report.</p>
+        <p className={`assessment-intro${step > 1 ? ' is-compact' : ''}`}>
+          Guest mode stores nothing. Sign in only if you want to save your reports. They are private to you and you can delete them anytime.
+        </p>
 
         <div className="stepper" aria-label={`Step ${step} of 3`}>
           <div className="stepper-track"><div className="stepper-progress" style={{ width: `${((step - 1) / 2) * 100}%` }} /></div>
@@ -375,6 +392,20 @@ export default function AssessmentForm() {
 
               {step === 3 && (
                 <>
+                  {user
+                    ? (
+                      <label className="save-report-toggle">
+                        <input type="checkbox" checked={saveToAccount} onChange={event => setSaveToAccount(event.target.checked)} />
+                        <span><strong>Save this report to my account</strong><small>Only saved when you choose this option.</small></span>
+                      </label>
+                    )
+                    : (
+                      <button className="signin-save-card" type="button" onClick={signInToSave}>
+                        <ShieldCheck size={19} />
+                        <span><strong>Sign in to track your results over time</strong><small>Your entered answers will be kept in this session and restored here after sign in.</small></span>
+                        <ArrowRight size={17} />
+                      </button>
+                    )}
                   <FieldSection icon={Activity} title="Symptoms lately">
                     <Field label="Mouth ulcers (past 6 months)">
                       {selectable('mouth_ulcers', [

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class UserInput(BaseModel):
@@ -45,3 +45,36 @@ class PredictionResponse(BaseModel):
     top_factors: list
     recommendations: list
     disclaimer: str
+    saved_id: str | None = None
+    save_error: bool | None = None
+
+
+class RegisterRequest(BaseModel):
+    """Validate a new account request before it reaches the database."""
+
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    name: str | None = Field(default=None, max_length=100)
+
+
+class LoginRequest(BaseModel):
+    """Validate the email and password submitted to sign in."""
+
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class PublicUser(BaseModel):
+    """Expose profile details without ever returning a password hash."""
+
+    id: str
+    email: EmailStr
+    name: str | None = None
+
+
+class AuthResponse(BaseModel):
+    """Return a bearer token together with the safe user profile."""
+
+    access_token: str
+    token_type: str
+    user: PublicUser
