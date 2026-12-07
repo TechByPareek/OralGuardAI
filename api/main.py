@@ -34,19 +34,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 # Create the API and declare which browser apps may call it.
 app = FastAPI(title="OralGuard API", version="1.0.0", lifespan=lifespan)
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
         "http://localhost:5174",
         "http://localhost:5175",
+        "http://127.0.0.1:5173",
         "https://oral-guard-ai-657b.vercel.app",
         "https://oral-guard-ai-ruddy.vercel.app",
     ],
+    allow_origin_regex=r"https://oral-guard-[a-zA-Z0-9-]+-janhvi-pareeks-projects\.vercel\.app",
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
 app.include_router(auth_router)
 
 
